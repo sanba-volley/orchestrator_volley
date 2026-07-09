@@ -60,26 +60,40 @@ fn main() -> Result<()> {
     for dir in &order {
         fs::create_dir_all(format!("input/{:?}", dir))?;
     }
-
+    // 1. Popoliamo le sorgenti video
+    let mut video_paths = std::collections::HashMap::new();
     for id in &order {
-        log::info!("Start inference: {:?}", id);
+        if *id != ClassifierId::Video {
+            let path = get_input_video_path(*id)?;
+            video_paths.insert(*id, path);
+        }
+    }
+    let multi_video_source = VideoSource { paths: video_paths };
 
-        let video_path = get_input_video_path(*id)?;
+    // 2. Lanciamo l'inferenza globale
+    log::info!("Start inference graph");
+    let results = orch.run(multi_video_source)?;
 
-        let video = VideoSource { path: video_path };
-        let results = orch.run(video)?;
-        log::info!("Inference finished");
+    // 5. Estrai i risultati dalla 'Bag' e salvali in file separati
+    if let Some(result_touch) = results.get::<TouchNode>() {
+        let json_string = serde_json::to_string_pretty(&serde_json::json!({
+            "touch": result_touch
+        }))?;
+        fs::write("output/touch_segment.json", json_string)?;
+        log::info!("Risultati Touch salvati in output/touch_segment.json");
+    } else {
+        log::warn!("Touch output missing from bag");
+    }
 
-        let result_segments = results
-            .get::<GameStateNode>()
-            .ok_or_else(|| anyhow::anyhow!("gamestate output missing from bag"))?;
-
+    if let Some(result_segments) = results.get::<GameStateNode>() {
         let json_string = serde_json::to_string_pretty(&serde_json::json!({
             "segments": result_segments
         }))?;
-
-        fs::write(OUTPUT_PATH, json_string)?;
-        log::info!("Inference written in result.json");
+        fs::write("output/gamestate_segment.json", json_string)?;
+        log::info!("Risultati GameState salvati in output/gamestate_segment.json");
+    } else {
+        log::warn!("GameState output missing from bag");
     }
+
     Ok(())
 }

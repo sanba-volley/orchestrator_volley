@@ -1,9 +1,10 @@
+mod video_prep;
+
 use anyhow::{Context, Result};
 use game_state_classifier::{GameStateNode, VideoMaeClassifier};
 use touch_classifier::*;
 use volley_core::*;
 
-use std::fmt::format;
 use std::fs;
 use std::path::PathBuf;
 
@@ -47,32 +48,48 @@ pub fn get_input_video_path(id: ClassifierId) -> Result<PathBuf> {
 }
 
 fn main() -> Result<()> {
+    //Init log messages
     env_logger::init();
 
     // Wiring: record classifier, graph validation, execution
     let mut orch = Orchestrator::default();
     orch.register(Box::new(VideoMaeClassifier::new()));
-    orch.register(Box::new(TouchClassifier::new()));
+    // orch.register(Box::new(TouchClassifier::new()));
 
     let order = orch.validate().context("invalid classifier graph")?;
 
-    //create the empty directory if they don't exist
-    for dir in &order {
-        fs::create_dir_all(format!("input/{:?}", dir))?;
-    }
-    // 1. Popoliamo le sorgenti video
-    let mut video_paths = std::collections::HashMap::new();
-    for id in &order {
-        if *id != ClassifierId::Video {
-            let path = get_input_video_path(*id)?;
-            video_paths.insert(*id, path);
-        }
-    }
-    let multi_video_source = VideoSource { paths: video_paths };
+    // Prepare the videos for the pipeline
+    // create the empty directory if they don't exist for each angle of the cameras
+    // (currently handle it statically but statically but in the future make it work)
+    let mut video_handler = video_prep::video_preparation()?;
 
-    // 2. Lanciamo l'inferenza globale
+    // Start global inference
     log::info!("Start inference graph");
-    let results = orch.run(multi_video_source)?;
+    let results = orch.run(&video_handler)?;
+
+    // Get the result from the Bag and savve it in separate files
+    if let Some(result_touch) = results.get::<TouchNode>() {
+        let json_string = serde_json::to_string_pretty(&serde_json::json!({
+            "touch": result_touch
+        }))?;
+        fs::write("output/touch_segment.json", json_string)?;
+        log::info!("Risultati Touch salvati in output/touch_segment.json");
+    } else {
+        log::warn!("Touch output missing from bag");
+    }
+
+    if let Some(result_segments) = results.get::<GameStateNode>() {
+        let json_string = serde_json::to_string_pretty(&serde_json::json!({
+            "segments": result_segments
+        }))?;
+        fs::write("output/gamestate_segment.json", json_string)?;
+        log::info!("Risultati GameState salvati in output/gamestate_segment.json");
+    } else {
+        log::warn!("GameState output missing from bag");
+    }
+
+    /*
+    
 
     // 5. Estrai i risultati dalla 'Bag' e salvali in file separati
     if let Some(result_touch) = results.get::<TouchNode>() {
@@ -94,6 +111,7 @@ fn main() -> Result<()> {
     } else {
         log::warn!("GameState output missing from bag");
     }
+    */
 
     Ok(())
 }

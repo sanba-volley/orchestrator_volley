@@ -1,79 +1,54 @@
 mod video_prep;
 
+use std::fs;
+use std::time::Instant;
+
 use anyhow::{Context, Result};
+use chrono::Local;
 use game_state_classifier::{GameStateNode, VideoMaeClassifier};
+use opencv::{
+    core::Scalar,
+    imgproc,
+    prelude::*,
+    videoio::{VideoCapture, VideoWriter, CAP_ANY, CAP_PROP_FPS, CAP_PROP_FRAME_COUNT,
+              CAP_PROP_FRAME_HEIGHT, CAP_PROP_FRAME_WIDTH},
+};
 use touch_classifier::*;
 use volley_core::*;
 
-use std::fs;
-use std::path::PathBuf;
-
-pub const OUTPUT_PATH: &str = "output/results.json";
-
-/// Get the path of the video to analyze
-pub fn get_input_video_path(id: ClassifierId) -> Result<PathBuf> {
-    let manifest_dir = env!("CARGO_MANIFEST_DIR");
-    let mut input_dir = PathBuf::from(manifest_dir);
-    input_dir.push("input");
-    input_dir.push(format!("{id:?}"));
-
-    let entries = fs::read_dir(&input_dir)
-        .with_context(|| format!("Not able to access video folder: {:?}", input_dir))?;
-
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    for entry in entries {
-        let entry = entry
-            .with_context(|| "Errore durante la lettura di un elemento nella cartella input")?;
-        let path = entry.path();
-        if path.is_file() {
-            if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-                if ["mp4", "avi", "mkv", "mov", "webm"].contains(&ext.to_lowercase().as_str()) {
-                    candidates.push(path);
-                }
-            }
-        }
-    }
-
-    candidates.sort();
-    candidates
-        .into_iter()
-        .next()
-        .map(|p| p.canonicalize().unwrap_or(p))
-        .ok_or_else(|| {
-            anyhow::anyhow!(
-                "La cartella {:?} è vuota o non contiene file video supportati",
-                input_dir
-            )
-        })
-}
-
 fn main() -> Result<()> {
-    //Init log messages
     env_logger::init();
 
-    // Wiring: record classifier, graph validation, execution
+    let setup = video_prep::video_preparation()?;
+    let video_stem = setup.duration_label;
+    let now = Local::now();
+    let date_folder = now.format("%Y%m%d").to_string();
+    let time_prefix = now.format("%H%M%S").to_string();
+
+    let out_dir = format!("output/{}", date_folder);
+    fs::create_dir_all(&out_dir)?;
+
+    log::info!("Video: {}", video_stem);
+
+    let video_handler = setup.handler;
+
     let mut orch = Orchestrator::default();
     orch.register(Box::new(VideoMaeClassifier::new()));
-    // orch.register(Box::new(TouchClassifier::new()));
+    orch.register(Box::new(TouchClassifier::new()));
 
-    let order = orch.validate().context("invalid classifier graph")?;
+    let _order = orch.validate().context("invalid classifier graph")?;
 
-    // Prepare the videos for the pipeline
-    // create the empty directory if they don't exist for each angle of the cameras
-    // (currently handle it statically but statically but in the future make it work)
-    let mut video_handler = video_prep::video_preparation()?;
-
-    // Start global inference
     log::info!("Start inference graph");
     let results = orch.run(&video_handler)?;
 
-    // Get the result from the Bag and savve it in separate files
+    // Save JSON outputs
     if let Some(result_touch) = results.get::<TouchNode>() {
         let json_string = serde_json::to_string_pretty(&serde_json::json!({
             "touch": result_touch
         }))?;
-        fs::write("output/touch_segment.json", json_string)?;
-        log::info!("Risultati Touch salvati in output/touch_segment.json");
+        let path = format!("{}/{}_{}_touch.json", out_dir, time_prefix, video_stem);
+        fs::write(&path, json_string)?;
+        log::info!("Touch results saved to {}", path);
     } else {
         log::warn!("Touch output missing from bag");
     }
@@ -82,36 +57,153 @@ fn main() -> Result<()> {
         let json_string = serde_json::to_string_pretty(&serde_json::json!({
             "segments": result_segments
         }))?;
-        fs::write("output/gamestate_segment.json", json_string)?;
-        log::info!("Risultati GameState salvati in output/gamestate_segment.json");
+        let path = format!("{}/{}_{}_gamestate.json", out_dir, time_prefix, video_stem);
+        fs::write(&path, json_string)?;
+        log::info!("GameState results saved to {}", path);
     } else {
         log::warn!("GameState output missing from bag");
     }
 
-    /*
-    
+    // --- Video annotation ---
+    let touch_results = match results.get::<TouchNode>() {
+        Some(t) => t.clone(),
+        None => {
+            log::warn!("No touch results, skipping annotation");
+            return Ok(());
+        }
+    };
+    let segments = match results.get::<GameStateNode>() {
+        Some(s) => s.clone(),
+        None => {
+            log::warn!("No game state results, skipping annotation");
+            return Ok(());
+        }
+    };
 
-    // 5. Estrai i risultati dalla 'Bag' e salvali in file separati
-    if let Some(result_touch) = results.get::<TouchNode>() {
-        let json_string = serde_json::to_string_pretty(&serde_json::json!({
-            "touch": result_touch
-        }))?;
-        fs::write("output/touch_segment.json", json_string)?;
-        log::info!("Risultati Touch salvati in output/touch_segment.json");
-    } else {
-        log::warn!("Touch output missing from bag");
+    let video_640 = video_handler.get_video_path(VideoSpec {
+        name: VideoView::BackHome,
+        resolution: (640, 640),
+    })?;
+
+    log::info!("Starting video annotation...");
+    let t_start = Instant::now();
+
+    let mut cap = VideoCapture::from_file(
+        video_640.to_str().context("invalid video path")?,
+        CAP_ANY,
+    )?;
+    if !cap.is_opened()? {
+        anyhow::bail!("Cannot open video: {:?}", video_640);
     }
 
-    if let Some(result_segments) = results.get::<GameStateNode>() {
-        let json_string = serde_json::to_string_pretty(&serde_json::json!({
-            "segments": result_segments
-        }))?;
-        fs::write("output/gamestate_segment.json", json_string)?;
-        log::info!("Risultati GameState salvati in output/gamestate_segment.json");
-    } else {
-        log::warn!("GameState output missing from bag");
+    let fps = cap.get(CAP_PROP_FPS)?;
+    let w = cap.get(CAP_PROP_FRAME_WIDTH)? as i32;
+    let h = cap.get(CAP_PROP_FRAME_HEIGHT)? as i32;
+    let total = cap.get(CAP_PROP_FRAME_COUNT)? as usize;
+
+    // Build per-frame game state lookup
+    let mut gamestate_per_frame = vec!["unknown".to_string(); total];
+    for seg in &segments {
+        let end = seg.end_frame.min(total - 1);
+        for f in seg.start_frame..=end {
+            gamestate_per_frame[f] = seg.label.clone();
+        }
     }
-    */
+
+    let fourcc = VideoWriter::fourcc('m', 'p', '4', 'v')?;
+    let output_path = format!("{}/{}_{}_annotated.mp4", out_dir, time_prefix, video_stem);
+    let mut writer = VideoWriter::new(
+        &output_path,
+        fourcc,
+        fps,
+        opencv::core::Size::new(w, h),
+        true,
+    )?;
+    if !writer.is_opened()? {
+        anyhow::bail!("Cannot create output video writer");
+    }
+
+    log::info!("Annotating {} frames ({}x{} @ {:.1} FPS)...", total, w, h, fps);
+
+    let scale_x = w as f32 / 640.0;
+    let scale_y = h as f32 / 640.0;
+
+    for frame_idx in 0..total {
+        let mut frame = Mat::default();
+        if !cap.read(&mut frame)? || frame.empty() {
+            log::warn!("Unexpected end of video at frame {}", frame_idx);
+            break;
+        }
+
+        // Game state overlay (top-left)
+        let label = &gamestate_per_frame[frame_idx];
+        imgproc::put_text(
+            &mut frame,
+            &format!("Game: {}", label),
+            opencv::core::Point::new(10, 30),
+            imgproc::FONT_HERSHEY_SIMPLEX,
+            1.0,
+            Scalar::new(0.0, 255.0, 0.0, 0.0),
+            2,
+            imgproc::LINE_AA,
+            false,
+        )?;
+
+        // Touch bounding boxes
+        for touch in &touch_results {
+            if (frame_idx as u64) < touch.touch_start {
+                continue;
+            }
+            if let Some(end) = touch.touch_end {
+                if (frame_idx as u64) > end {
+                    continue;
+                }
+            }
+
+            for det in &touch.detections {
+                if det.frame != frame_idx as u64 {
+                    continue;
+                }
+
+                let x1 = (det.bbox.x1 * scale_x) as i32;
+                let y1 = (det.bbox.y1 * scale_y) as i32;
+                let x2 = (det.bbox.x2 * scale_x) as i32;
+                let y2 = (det.bbox.y2 * scale_y) as i32;
+
+                let rect = opencv::core::Rect::new(x1, y1, x2 - x1, y2 - y1);
+                imgproc::rectangle(
+                    &mut frame,
+                    rect,
+                    Scalar::new(0.0, 0.0, 255.0, 0.0),
+                    2,
+                    imgproc::LINE_AA,
+                    0,
+                )?;
+
+                let text = format!("{} {:.2}", touch.touch_type, det.confidence);
+                imgproc::put_text(
+                    &mut frame,
+                    &text,
+                    opencv::core::Point::new(x1, (y1 - 5).max(0)),
+                    imgproc::FONT_HERSHEY_SIMPLEX,
+                    0.5,
+                    Scalar::new(0.0, 0.0, 255.0, 0.0),
+                    1,
+                    imgproc::LINE_AA,
+                    false,
+                )?;
+            }
+        }
+
+        writer.write(&mut frame)?;
+
+        if frame_idx % 1000 == 0 {
+            log::info!("Annotation progress: {}/{} frames", frame_idx, total);
+        }
+    }
+
+    log::info!("Annotation done — {:?} total", t_start.elapsed());
+    log::info!("Output: {}", output_path);
 
     Ok(())
 }

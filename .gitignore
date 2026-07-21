@@ -2,3 +2,5 @@
 /coreml_cache
 /Cargo.lock
 /input
+
+/output

@@ -8,7 +8,7 @@ use volley_core::{VideoHandler, VideoSpec, VideoView};
 // ── Video file per view ─────────────────────────────────────────────
 // Change these to switch which video is used for each camera angle.
 // Files live in input/<View>/640p/<filename>.
-const BACK_HOME: &str = "1min.mp4";
+const BACK_HOME: &str = "3min_angle.mp4";
 
 pub struct VideoSetup {
     pub handler: VideoHandler,
@@ -23,7 +23,7 @@ fn ensure_folders(base: &Path) -> Result<bool> {
             let dir = base.join(&dir_name).join(res);
             if !dir.exists() {
                 fs::create_dir_all(&dir)?;
-                created = true;
+                     created = true;
             }
         }
     }

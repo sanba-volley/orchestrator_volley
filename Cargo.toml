@@ -5,8 +5,10 @@ edition = "2024"
 
 [dependencies]
 volley_core = {path="../volley_core"}
-touch_classifier = {path="../touch_classifier"}
-game_state_classifier = {path="../game_state_classifier"}
+touch_classifier_single_view = {path="../touch_classifier_single_view"}
+gamestate_classifier_single_view = {path="../gamestate_classifier_single_view"}
+touch_classifier_dual_view = {path="../touch_classifier_dual_view"}
+gamestate_classifier_dual_view = {path="../gamestate_classifier_dual_view"}
 anyhow = "1.0.103"
 serde_json = "1.0.150"
 log = "0.4.33"

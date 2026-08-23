@@ -5,8 +5,8 @@ use std::fs;
 
 use anyhow::{Context, Result};
 use chrono::Local;
-use game_state_classifier::{GameStateNode, VideoMaeClassifier};
-use touch_classifier::*;
+use gamestate_classifier_single_view::{GameStateNode, VideoMaeClassifier};
+use touch_classifier_single_view::*;
 use volley_core::*;
 
 fn main() -> Result<()> {
@@ -29,7 +29,7 @@ fn main() -> Result<()> {
     // orch.register(Box::new(VideoMaeClassifier::new()));
     orch.register(Box::new(TouchClassifier::new()));
 
-    let _order = orch.validate().context("invalid classifier graph")?;
+    let order = orch.validate().context("invalid classifier graph")?;
 
     log::info!("Start inference graph");
     let results = orch.run(&video_handler)?;

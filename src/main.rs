@@ -1,18 +1,21 @@
 mod output_manager;
+mod stopwatch;
 mod video_prep;
 
 use std::fs;
 
 use anyhow::{Context, Result};
 use chrono::Local;
-use gamestate_classifier_single_view::{GameStateNode, VideoMaeClassifier};
-use touch_classifier_single_view::*;
+use gamestate_classifier_dual_view::{GameStateNode, VideoMaeClassifier};
+use touch_classifier_dual_view::*;
 use volley_core::*;
 
 fn main() -> Result<()> {
     env_logger::init();
 
+    let setup_sw = stopwatch::start("Video preparation");
     let setup = video_prep::video_preparation()?;
+    setup_sw.stop();
     let video_stem = setup.duration_label;
     let now = Local::now();
     let date_folder = now.format("%Y%m%d").to_string();
@@ -26,15 +29,23 @@ fn main() -> Result<()> {
     let video_handler = setup.handler;
 
     let mut orch = Orchestrator::default();
-    // orch.register(Box::new(VideoMaeClassifier::new()));
-    orch.register(Box::new(TouchClassifier::new()));
+    // Gamestate prima di Touch: il touch dual-view dipende dalla maschera gamestate.
+    orch.register(Box::new(stopwatch::TimedClassifier::new(
+        Box::new(VideoMaeClassifier::new()),
+        "GameState classifier",
+    )));
+    orch.register(Box::new(stopwatch::TimedClassifier::new(
+        Box::new(TouchClassifier::new()),
+        "Touch classifier",
+    )));
 
-    let order = orch.validate().context("invalid classifier graph")?;
+    orch.validate().context("invalid classifier graph")?;
 
     log::info!("Start inference graph");
     let results = orch.run(&video_handler)?;
 
     // Save JSON outputs
+    let save_sw = stopwatch::start("Save JSON outputs");
     let touch_result: Option<&Vec<Touch>> = results.get::<TouchNode>();
     let gamestate_result: Option<&Vec<Segment>> = results.get::<GameStateNode>();
 
@@ -51,6 +62,7 @@ fn main() -> Result<()> {
     } else {
         log::warn!("GameState output missing from bag");
     }
+    save_sw.stop();
 
     // Video annotation (works even if one result is missing)
     let video_640 = video_handler.get_video_path(VideoSpec {
@@ -59,12 +71,16 @@ fn main() -> Result<()> {
     })?;
 
     let out_video = format!("{}/{}_{}_annotated.mp4", out_dir, time_prefix, video_stem);
+    let annotate_sw = stopwatch::start("Video annotation");
     output_manager::annotate_video(
         &video_640,
         &out_video,
         touch_result.map(|v| &**v),
         gamestate_result.map(|v| &**v),
     )?;
+    annotate_sw.stop();
+
+    stopwatch::report();
 
     Ok(())
 }

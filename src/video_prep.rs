@@ -8,8 +8,8 @@ use volley_core::{VideoHandler, VideoSpec, VideoView};
 // ── Video file per view ─────────────────────────────────────────────
 // Change these to switch which video is used for each camera angle.
 // Files live in input/<View>/640p/<filename>.
-const BACK_HOME: &str = "home_10min.mp4";
-const BACK_AWAY: &str = "away_10min.mp4";
+const BACK_HOME: &str = "0_2_home.mp4";
+const BACK_AWAY: &str = "0_2_away.mp4";
 
 pub struct VideoSetup {
     pub handler: VideoHandler,

@@ -1,8 +1,10 @@
+mod metrics;
 mod output_manager;
 mod stopwatch;
 mod video_prep;
 
 use std::fs;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use chrono::Local;
@@ -12,6 +14,8 @@ use volley_core::*;
 
 fn main() -> Result<()> {
     env_logger::init();
+
+    let mut monitor = metrics::MetricsMonitor::start(Duration::from_millis(250));
 
     let setup_sw = stopwatch::start("Video preparation");
     let setup = video_prep::video_preparation()?;
@@ -80,7 +84,10 @@ fn main() -> Result<()> {
     )?;
     annotate_sw.stop();
 
+    monitor.stop();
     stopwatch::report();
+    metrics::report(&monitor, &stopwatch::sections());
+    metrics::export_csv(&monitor, &stopwatch::sections(), &out_dir, &time_prefix)?;
 
     Ok(())
 }

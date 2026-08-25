@@ -11,12 +11,18 @@ Richiede: pip install pandas matplotlib
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
 import matplotlib.pyplot as plt
 import pandas as pd
 from matplotlib.patches import Patch
+
+# ── Opzioni ──────────────────────────────────────────────────────────
+SHOW_PLAY_NO_PLAY = True   # False per nascondere il pannello play/no-play
+FPS = 25.0                 # frame al secondo dei video (per il pannello)
+# ─────────────────────────────────────────────────────────────────────
 
 COLORS = ["#c7e9c0", "#bdd7e7", "#fdd0a2", "#fbb4ae", "#d9d9d9", "#ccc1e6"]
 
@@ -26,6 +32,35 @@ def find_latest_csv() -> Path:
     if not candidates:
         sys.exit("Nessun file *_perf_gpu.csv trovato in output/. Passa il percorso come argomento.")
     return candidates[-1]
+
+
+def find_gamestate(csv_path: Path) -> Path | None:
+    prefix = csv_path.name.split("_perf_gpu.csv")[0]
+    candidates = sorted(csv_path.parent.glob(f"{prefix}*_gamestate.json"))
+    if candidates:
+        return candidates[0]
+    candidates = sorted(csv_path.parent.glob("*_gamestate.json"))
+    return candidates[0] if candidates else None
+
+
+def load_segments(gamestate_path: Path) -> list[tuple[str, int, int]]:
+    data = json.loads(gamestate_path.read_text(encoding="utf-8"))
+    return [(s["label"], s["start_frame"], s["end_frame"]) for s in data["segments"]]
+
+
+def draw_play_strip(ax, segments: list[tuple[str, int, int]]) -> None:
+    for label, start, end in segments:
+        color = "#2ca02c" if label == "play" else "#d62728"
+        ax.axvspan(start / FPS, end / FPS, color=color, alpha=0.7)
+    ax.set_xlabel("Tempo video (s)")
+    ax.set_yticks([])
+    ax.set_ylim(0, 1)
+    ax.set_title("Play / no-play (maschera gamestate)")
+    handles = [
+        Patch(facecolor="#2ca02c", alpha=0.7, label="play"),
+        Patch(facecolor="#d62728", alpha=0.7, label="no-play"),
+    ]
+    ax.legend(handles=handles, loc="upper right", fontsize=9, ncol=2)
 
 
 def main() -> None:
@@ -55,7 +90,18 @@ def main() -> None:
     x = df["t_ms"].values / 1000.0
     secs = df["section"].values
 
-    fig, ax = plt.subplots(figsize=(12, 5))
+    gamestate_path = find_gamestate(csv_path) if SHOW_PLAY_NO_PLAY else None
+
+    if gamestate_path is not None:
+        fig, (ax_strip, ax) = plt.subplots(
+            2, 1, figsize=(12, 7), height_ratios=[1, 3], sharex=False
+        )
+        segments = load_segments(gamestate_path)
+        draw_play_strip(ax_strip, segments)
+        print(f"Pannello play/no-play da: {gamestate_path}")
+    else:
+        fig, ax = plt.subplots(figsize=(12, 5))
+
     ax.plot(x, df["gpu_util_pct"].values, color="#1f77b4", lw=1.2)
 
     # Sfondo colorato per sezione (zone contigue, come appaiono nel tempo).

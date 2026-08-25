@@ -13,9 +13,12 @@ use touch_classifier_dual_view::*;
 use volley_core::*;
 
 fn main() -> Result<()> {
-    env_logger::init();
+    env_logger::Builder::from_env(
+        env_logger::Env::default().default_filter_or("info"),
+    )
+    .init();
 
-    let mut monitor = metrics::MetricsMonitor::start(Duration::from_millis(250));
+    let mut monitor = metrics::MetricsMonitor::start(Duration::from_millis(500));
 
     let setup_sw = stopwatch::start("Video preparation");
     let setup = video_prep::video_preparation()?;
@@ -83,6 +86,9 @@ fn main() -> Result<()> {
         gamestate_result.map(|v| &**v),
     )?;
     annotate_sw.stop();
+
+    output_manager::log_results_summary(touch_result.map(|v| &**v), gamestate_result.map(|v| &**v));
+    output_manager::save_results_csv(&out_dir, &time_prefix, touch_result.map(|v| &**v), gamestate_result.map(|v| &**v))?;
 
     monitor.stop();
     stopwatch::report();

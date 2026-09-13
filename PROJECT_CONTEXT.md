@@ -62,3 +62,35 @@ Entry point that coordinates everything.
 2. Run: `cargo run --release`
 3. Output goes to `output/<YYYYMMDD>/<HHMMSS>_<video_stem>_*.json` and `_annotated.mp4`
 
+## Analisi della performance GPU (Python)
+
+A fine run vengono generati in `output/<data>/<HHMMSS>_*.csv`:
+
+- `*_perf_gpu.csv` — serie temporale dell'utilizzo GPU: `t_ms, section, gpu_util_pct, gpu_mem_mib`
+- `*_perf_samples.csv` — campioni completi (RAM del processo, RAM di sistema, GPU, temp, potenza)
+- `*_perf_sections.csv` — riepilogo per sezione (durata, RAM min/avg/max, GPU util, VRAM)
+- `*_results.csv` — conteggi finali (segmenti gamestate e fonte dei play, tocchi e fonte)
+
+Per plottare l'utilizzo GPU nel tempo:
+
+1. Requisiti: `py -m pip install pandas matplotlib`
+2. Plot del CSV più recente in `output/` (salva `gpu_util.png` e apre la finestra):
+
+   ```
+   py plot_gpu.py
+   ```
+
+3. Plot di un file specifico:
+
+   ```
+   py plot_gpu.py output/20260825/172733_perf_gpu.csv
+   ```
+
+4. Solo salvataggio del PNG, senza aprire la finestra:
+
+   ```
+   py plot_gpu.py --no-show
+   ```
+
+Il grafico colora lo sfondo per sezione (Classificatore GameState / Touch / Annotazione) e a fine esecuzione stampa un riepilogo per sezione (media/max utilizzazione GPU e numero di campioni). In cima al file `plot_gpu.py` ci sono le opzioni `SHOW_PLAY_NO_PLAY` (striscia play/no-play) e `FPS` (frame al secondo dei video).
+

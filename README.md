@@ -9,7 +9,7 @@ The system is designed as a modular, plug and play architecture: an orchestrator
 This work was developed as a bachelor's [thesis](https://drive.google.com/file/d/1BAfT_RBbE8wkZQEiLSmh30ksODw2vfb3/view) in Computer Science at the University of Trento.
 
 ## Validation
-The validation code, datasets, and detailed results are available [here](https://github.com/sanba-volley/validation-sanbavolley):
+The validation code, datasets, and detailed results are available [here](https://github.com/sanba-volley/validation-sanbavolley).
 
 ## Classifiers
 
@@ -51,6 +51,11 @@ $env:RUST_LOG="debug"; cargo run
 ```bash
 RUST_LOG=debug cargo run
 ```
+
+## Examples
+Examples of the runs used in the thesis can be found here:
+- [10 minutes video](https://drive.google.com/drive/folders/1A7Vmenj0OJqBnljepEYV-H8QMpnzhD-k), for validation
+- [21 minutes video](https://drive.google.com/drive/folders/13MQT_PzZ1nftlcO1XtjCMSexSY0fPwZK), for consistency testing
 
 
 ## Author

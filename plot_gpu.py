@@ -20,7 +20,7 @@ import pandas as pd
 from matplotlib.patches import Patch
 
 # ── Opzioni ──────────────────────────────────────────────────────────
-SHOW_PLAY_NO_PLAY = True   # False per nascondere il pannello play/no-play
+SHOW_PLAY_NO_PLAY = False   # False per nascondere il pannello play/no-play
 FPS = 25.0                 # frame al secondo dei video (per il pannello)
 # ─────────────────────────────────────────────────────────────────────
 
@@ -129,7 +129,7 @@ def main() -> None:
     ax.set_ylim(0, 100)
     ax.set_yticks(range(0, 101, 10))
     ax.grid(alpha=0.3)
-    ax.set_title(f"Utilizzo GPU durante la run ({csv_path.parent.name})")
+    ax.set_title(f"Utilizzo GPU")
 
     out_png = csv_path.with_name("gpu_util.png")
     plt.tight_layout()

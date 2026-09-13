@@ -22,13 +22,16 @@ pub fn save_json(out_dir: &str, filename: &str, content: &serde_json::Value) -> 
     Ok(())
 }
 
-/// Annotate a 640p video with optional touch and gamestate overlays.
-/// If either input is `None`, that overlay is skipped gracefully.
+/// Annotate a 640p video with per-view overlays.
+/// Vengono mostrati lo stato di gioco e il touch di ogni vista (A=away, B=home);
+/// le bounding box sono disegnate solo per la vista B (home, quella annotata).
 pub fn annotate_video(
     video_path: &Path,
     out_path: &str,
-    touch_results: Option<&[Touch]>,
-    segments: Option<&[Segment]>,
+    home_touches: Option<&[Touch]>,
+    away_touches: Option<&[Touch]>,
+    home_segments: Option<&[Segment]>,
+    away_segments: Option<&[Segment]>,
 ) -> Result<()> {
     log::info!("Starting video annotation...");
     let t_start = Instant::now();
@@ -46,17 +49,11 @@ pub fn annotate_video(
     let h = cap.get(CAP_PROP_FRAME_HEIGHT)? as i32;
     let total = cap.get(CAP_PROP_FRAME_COUNT)? as usize;
 
-    // Build per-frame game state lookup if available
-    let gamestate_per_frame: Option<Vec<String>> = segments.map(|segs| {
-        let mut lookup = vec!["unknown".to_string(); total];
-        for seg in segs {
-            let end = seg.end_frame.min(total - 1);
-            for f in seg.start_frame..=end {
-                lookup[f] = seg.label.clone();
-            }
-        }
-        lookup
-    });
+    // Lookup per-frame dello stato di gioco di ogni vista.
+    let gamestate_home_per_frame: Option<Vec<String>> =
+        home_segments.map(|segs| label_lookup(segs, total));
+    let gamestate_away_per_frame: Option<Vec<String>> =
+        away_segments.map(|segs| label_lookup(segs, total));
 
     let fourcc = VideoWriter::fourcc('m', 'p', '4', 'v')?;
     let mut writer = VideoWriter::new(out_path, fourcc, fps, opencv::core::Size::new(w, h), true)?;
@@ -89,27 +86,46 @@ pub fn annotate_video(
             false,
         )?;
 
-        // Game state overlay (top-left)
-        if let Some(ref lookup) = gamestate_per_frame {
-            let label = &lookup[frame_idx];
-            imgproc::put_text(
-                &mut frame,
-                &format!("Game: {}", label),
-                opencv::core::Point::new(10, 60),
-                imgproc::FONT_HERSHEY_SIMPLEX,
-                1.0,
-                Scalar::new(0.0, 255.0, 0.0, 0.0),
-                2,
-                imgproc::LINE_AA,
-                false,
-            )?;
-        }
+        // Stato di gioco per vista (A=away, B=home)
+        let g_a = gamestate_away_per_frame
+            .as_ref()
+            .map(|l| l[frame_idx].as_str())
+            .unwrap_or("unknown");
+        let g_b = gamestate_home_per_frame
+            .as_ref()
+            .map(|l| l[frame_idx].as_str())
+            .unwrap_or("unknown");
+        imgproc::put_text(
+            &mut frame,
+            &format!("GameA: {} GameB: {}", g_a, g_b),
+            opencv::core::Point::new(10, 60),
+            imgproc::FONT_HERSHEY_SIMPLEX,
+            1.0,
+            Scalar::new(0.0, 255.0, 0.0, 0.0),
+            2,
+            imgproc::LINE_AA,
+            false,
+        )?;
 
-        // Touch bounding boxes + pannello detection (top-right)
-        let mut panel_touch: Option<&Touch> = None;
-        if let Some(touches) = touch_results {
+        // Touch per vista (A=away, B=home)
+        let f = frame_idx as u64;
+        let t_a = active_touch_type(away_touches.unwrap_or(&[]), f).unwrap_or("-");
+        let t_b = active_touch_type(home_touches.unwrap_or(&[]), f).unwrap_or("-");
+        imgproc::put_text(
+            &mut frame,
+            &format!("TouchA: {} TouchB: {}", t_a, t_b),
+            opencv::core::Point::new(10, 90),
+            imgproc::FONT_HERSHEY_SIMPLEX,
+            1.0,
+            Scalar::new(255.0, 255.0, 255.0, 0.0),
+            2,
+            imgproc::LINE_AA,
+            false,
+        )?;
+
+        // Bounding box: solo vista B (home), la vista annotata.
+        if let Some(touches) = home_touches {
             for touch in touches {
-                let f = frame_idx as u64;
                 if f < touch.touch_start {
                     continue;
                 }
@@ -118,21 +134,14 @@ pub fn annotate_video(
                         continue;
                     }
                 }
-
-                if panel_touch.is_none() {
-                    panel_touch = Some(touch);
-                }
-
                 for det in &touch.detections {
                     if det.frame != f {
                         continue;
                     }
-
                     let x1 = (det.bbox.x1 * scale_x) as i32;
                     let y1 = (det.bbox.y1 * scale_y) as i32;
                     let x2 = (det.bbox.x2 * scale_x) as i32;
                     let y2 = (det.bbox.y2 * scale_y) as i32;
-
                     let rect = opencv::core::Rect::new(x1, y1, x2 - x1, y2 - y1);
                     imgproc::rectangle(
                         &mut frame,
@@ -144,11 +153,6 @@ pub fn annotate_video(
                     )?;
                 }
             }
-        }
-
-        match panel_touch {
-            Some(t) => draw_detection_panel(&mut frame, w, &t.source, &t.touch_type)?,
-            None => draw_detection_panel(&mut frame, w, &None, "no-action")?,
         }
 
         writer.write(&mut frame)?;
@@ -164,86 +168,26 @@ pub fn annotate_video(
     Ok(())
 }
 
-fn source_label(source: &Option<String>) -> &'static str {
-    match source.as_deref() {
-        Some("both") => "both",
-        Some("viewA") => "view A",
-        Some("viewB") => "view B",
-        _ => "no-detection",
+fn label_lookup(segs: &[Segment], total: usize) -> Vec<String> {
+    let mut lookup = vec!["unknown".to_string(); total];
+    for seg in segs {
+        let end = seg.end_frame.min(total - 1);
+        for f in seg.start_frame..=end {
+            lookup[f] = seg.label.clone();
+        }
     }
+    lookup
 }
 
-fn source_color(source: &Option<String>) -> Scalar {
-    match source.as_deref() {
-        Some("both") => Scalar::new(0.0, 255.0, 0.0, 0.0),
-        Some("viewA") => Scalar::new(0.0, 165.0, 255.0, 0.0),
-        Some("viewB") => Scalar::new(255.0, 255.0, 0.0, 0.0),
-        _ => Scalar::new(255.0, 255.0, 255.0, 0.0),
-    }
-}
-
-/// Pannello sempre visibile in alto a destra: fonte della detection e azione.
-fn draw_detection_panel(
-    frame: &mut Mat,
-    frame_w: i32,
-    source: &Option<String>,
-    action: &str,
-) -> Result<()> {
-    let font = imgproc::FONT_HERSHEY_SIMPLEX;
-    let scale = 0.6;
-    let thickness = 1;
-    let line1 = format!("detection from: {}", source_label(source));
-    let line2 = format!("action: {}", action);
-
-    let margin = 12;
-    let line_h = 18;
-    let gap = 8;
-    let panel_w = 320;
-    let panel_x0 = (frame_w - margin - panel_w).max(0);
-    let panel_y0 = margin;
-    let panel_y1 = margin + line_h + gap + line_h + margin;
-
-    let bg = opencv::core::Rect::new(
-        panel_x0,
-        panel_y0,
-        panel_w,
-        (panel_y1 - panel_y0).max(1),
-    );
-    imgproc::rectangle(frame, bg, Scalar::new(0.0, 0.0, 0.0, 0.0), -1, imgproc::LINE_8, 0)?;
-
-    let y1 = panel_y0 + margin + line_h;
-    let y2 = y1 + gap + line_h;
-    imgproc::put_text(
-        frame,
-        &line1,
-        opencv::core::Point::new(panel_x0 + margin, y1),
-        font,
-        scale,
-        source_color(source),
-        thickness,
-        imgproc::LINE_AA,
-        false,
-    )?;
-    imgproc::put_text(
-        frame,
-        &line2,
-        opencv::core::Point::new(panel_x0 + margin, y2),
-        font,
-        scale,
-        Scalar::new(255.0, 255.0, 255.0, 0.0),
-        thickness,
-        imgproc::LINE_AA,
-        false,
-    )?;
-    Ok(())
-}
-
-fn touch_counts_by_type(touches: &[Touch]) -> Vec<(String, usize)> {
-    let mut m = BTreeMap::new();
-    for t in touches {
-        *m.entry(t.touch_type.clone()).or_insert(0usize) += 1;
-    }
-    m.into_iter().collect()
+/// Tipo del touch attivo al frame (se presente), altrimenti None.
+fn active_touch_type<'a>(touches: &'a [Touch], frame: u64) -> Option<&'a str> {
+    touches
+        .iter()
+        .find(|t| {
+            frame >= t.touch_start
+                && t.touch_end.map_or(true, |end| frame <= end)
+        })
+        .map(|t| t.touch_type.as_str())
 }
 
 fn touch_counts_by_source(touches: &[Touch]) -> Vec<(String, usize)> {
@@ -280,6 +224,14 @@ pub fn log_results_summary(touch_results: Option<&[Touch]>, segments: Option<&[S
                 seg_frame_counts(segs, "play"),
                 seg_frame_counts(segs, "no-play"),
             );
+            let play_src = |src: &str| {
+                segs.iter()
+                    .filter(|s| s.label == "play" && s.source.as_deref() == Some(src))
+                    .count()
+            };
+            log::info!("    play fonte both:  {}", play_src("both"));
+            log::info!("    play fonte viewA: {}", play_src("viewA"));
+            log::info!("    play fonte viewB: {}", play_src("viewB"));
         }
         None => log::info!("  Segmenti gamestate: 0"),
     }
@@ -287,9 +239,6 @@ pub fn log_results_summary(touch_results: Option<&[Touch]>, segments: Option<&[S
     match touch_results {
         Some(touches) => {
             log::info!("  Touch: {} totali", touches.len());
-            for (t, c) in touch_counts_by_type(touches) {
-                log::info!("    tipo {}: {}", t, c);
-            }
             for (s, c) in touch_counts_by_source(touches) {
                 log::info!("    fonte {}: {}", s, c);
             }
@@ -321,6 +270,14 @@ pub fn save_results_csv(
             ));
             rows.push(format!("gamestate_frames_play,{}", seg_frame_counts(segs, "play")));
             rows.push(format!("gamestate_frames_noplay,{}", seg_frame_counts(segs, "no-play")));
+            let play_src = |src: &str| {
+                segs.iter()
+                    .filter(|s| s.label == "play" && s.source.as_deref() == Some(src))
+                    .count()
+            };
+            rows.push(format!("gamestate_play_source_both,{}", play_src("both")));
+            rows.push(format!("gamestate_play_source_viewA,{}", play_src("viewA")));
+            rows.push(format!("gamestate_play_source_viewB,{}", play_src("viewB")));
         }
         None => rows.push("gamestate_segments_total,0".to_string()),
     }
@@ -328,9 +285,6 @@ pub fn save_results_csv(
     match touch_results {
         Some(touches) => {
             rows.push(format!("touch_total,{}", touches.len()));
-            for (t, c) in touch_counts_by_type(touches) {
-                rows.push(format!("touch_{},{}", t, c));
-            }
             for (s, c) in touch_counts_by_source(touches) {
                 rows.push(format!("touch_source_{},{}", s, c));
             }

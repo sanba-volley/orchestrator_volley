@@ -1,4 +1,4 @@
-# Project Context — Volleyball Action Recognition Pipeline
+# SanbaVolley Context — Volleyball Action Recognition Pipeline
 
 ## Overview
 
@@ -62,6 +62,3 @@ Entry point that coordinates everything.
 2. Run: `cargo run --release`
 3. Output goes to `output/<YYYYMMDD>/<HHMMSS>_<video_stem>_*.json` and `_annotated.mp4`
 
-## Validation protocol
-
-See `VALIDATION_PROTOCOL.md` for the scientific validation plan.
